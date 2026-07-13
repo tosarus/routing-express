@@ -1,7 +1,7 @@
 import { getMetadataArgsStorage } from '../index';
 import { ParamType } from '../metadata/types/ParamType';
 
-function paramFactory(type: ParamType, name?: string, required = false) {
+function paramFactory(type: ParamType, name?: string, required?: boolean) {
   return function (object: any, methodName: string, index: number) {
     getMetadataArgsStorage().params.push({
       type,

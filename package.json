@@ -1,6 +1,6 @@
 {
   "name": "@tosarus/routing-express",
-  "version": "0.6.4",
+  "version": "0.7.0",
   "description": "Routing library for express",
   "type": "commonjs",
   "main": "./lib/index.js",
@@ -8,7 +8,7 @@
   "author": "Vladimir Kondrashov <aristovlad@gmail.com>",
   "license": "MIT",
   "engines": {
-    "node": "<23",
+    "node": ">=18",
     "yarn": "1.x"
   },
   "repository": {
@@ -18,27 +18,38 @@
   "scripts": {
     "build": "tsc",
     "prepare": "yarn build",
-    "clean": "rimraf -rf lib/"
+    "clean": "rimraf -rf lib/",
+    "test": "jest",
+    "test:watch": "jest --watch"
   },
   "files": [
     "/lib"
   ],
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
     "@types/multer": "^2.0.0",
     "@types/node": "^24.10.2",
+    "@types/supertest": "^7.2.0",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-prettier": "^5.5.4",
     "globals": "^16.5.0",
+    "jest": "^30.4.2",
+    "multer": "^2.0.0",
     "prettier": "^3.7.4",
     "rimraf": "^6.1.2",
+    "supertest": "^7.2.2",
+    "ts-jest": "^29.4.11",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.49.0"
   },
   "dependencies": {
     "express": "^5.2.1",
     "reflect-metadata": "^0.2.2"
+  },
+  "peerDependencies": {
+    "multer": "^2.0.0"
   }
 }

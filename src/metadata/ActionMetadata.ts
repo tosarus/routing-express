@@ -121,7 +121,12 @@ export class ActionMetadata {
       return route;
     }
 
-    const fullPath = `^${prefix}${route.toString().substr(1)}?$`;
+    // Use route.source (the pattern only) rather than route.toString(), whose
+    // "/\/users/i".substr(1) form left the delimiter and flag characters in the
+    // path. Strip any surrounding anchors first so we don't double-anchor when
+    // we wrap the combined pattern; flags are re-applied via route.flags.
+    const source = route.source.replace(/^\^/, '').replace(/\$$/, '');
+    const fullPath = `^${prefix}${source}/?$`;
 
     return new RegExp(fullPath, route.flags);
   }
@@ -146,6 +151,9 @@ export class ActionMetadata {
     this.isFileUsed = !!this.params.find((param) => param.type === 'file');
     this.isJsonTyped =
       contentTypeHandler !== undefined ? /json/.test(contentTypeHandler.value) : this.controllerMetadata.type === 'json';
+    // sort params once here (metadata is immutable after build) instead of
+    // re-sorting the array on every request in the hot path.
+    this.params.sort((param1, param2) => param1.index - param2.index);
     this.fullRoute = this.buildFullRoute();
     this.headers = this.buildHeaders(responseHandlers);
   }
@@ -185,7 +193,10 @@ export class ActionMetadata {
     if (this.route && typeof this.route === 'string') {
       path += this.route;
     }
-    return path;
+    // Express 5 / path-to-regexp v8 never matches the empty string (request
+    // paths are always at least '/'), so an empty full route would be silently
+    // unreachable. Fall back to '/'.
+    return path === '' ? '/' : path;
   }
 
   /**

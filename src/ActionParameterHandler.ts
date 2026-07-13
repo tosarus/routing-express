@@ -58,13 +58,19 @@ export class ActionParameterHandler {
     // check cases when parameter is required but its empty and throw errors in this case
     if (param.required) {
       const isValueEmpty = value === null || value === undefined || value === '';
-      const isValueEmptyObject = typeof value === 'object' && Object.keys(value).length === 0;
+      // guard against null (typeof null === 'object' would make Object.keys throw)
+      // and against arrays (an empty array is a valid body, not a "missing" value)
+      const isValueEmptyObject =
+        typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
 
-      if (param.type === 'body' && !param.name && (isValueEmpty || isValueEmptyObject)) {
+      if (param.type === 'body' && !param.name) {
         // body has a special check and error message
-        return Promise.reject(new ParamRequiredError(action, param));
-      } else if (param.name && isValueEmpty) {
-        // regular check for all other parameters
+        if (isValueEmpty || isValueEmptyObject) {
+          return Promise.reject(new ParamRequiredError(action, param));
+        }
+      } else if (isValueEmpty) {
+        // regular check for all other parameters, including nameless
+        // custom-converter params whose required option was previously ignored
         return Promise.reject(new ParamRequiredError(action, param));
       }
     }
@@ -112,11 +118,15 @@ export class ActionParameterHandler {
   protected normalizeStringValue(value: string, parameterName: string, parameterType: string) {
     switch (parameterType) {
       case 'number': {
-        if (value === '') {
+        const trimmed = value.trim();
+        // reject empty / whitespace-only and non-decimal formats (hex "0x1A",
+        // octal "0o..", binary "0b..", "Infinity"): +value would silently
+        // coerce " " -> 0 and "0x1A" -> 26 instead of raising a 400.
+        if (trimmed === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
           throw new ParamNormalizationError(value, parameterName, parameterType);
         }
 
-        const valueNumber = +value;
+        const valueNumber = +trimmed;
         if (Number.isNaN(valueNumber)) {
           throw new ParamNormalizationError(value, parameterName, parameterType);
         }

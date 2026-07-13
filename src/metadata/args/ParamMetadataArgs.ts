@@ -31,9 +31,11 @@ export interface ParamMetadataArgs {
   name?: string;
 
   /**
-   * Indicates if this parameter is required or not
+   * Indicates if this parameter is required or not.
+   * `undefined` means "not explicitly set" — MetadataBuilder may fill it from
+   * defaults.paramOptions.required, otherwise it defaults to false.
    */
-  required: boolean;
+  required?: boolean;
 
   /**
    * Transforms the value.

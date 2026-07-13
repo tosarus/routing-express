@@ -43,11 +43,15 @@ export class MetadataBuilder {
           return actionsWithTarget.map((a) => a.method).indexOf(action.method) === -1;
         });
 
-      actions.forEach((a) => {
-        a.target = controller.target;
-
-        actionsWithTarget.push(a);
-      });
+      // Push the args as-is without mutating the shared metadata storage.
+      // Overwriting a.target corrupted the global storage for every other
+      // controller that extends the same base class (and for repeated
+      // useRoutingControllers() calls). Keeping the original declaration
+      // target also lets inherited param / response-handler / middleware
+      // lookups resolve against the class that actually declared them; the
+      // derived controller instance is still used for invocation via
+      // ActionMetadata.callMethod / ControllerMetadata.getInstance.
+      actionsWithTarget.push(...actions);
 
       target = Object.getPrototypeOf(target);
     }
@@ -100,16 +104,14 @@ export class MetadataBuilder {
   /**
    * Decorate paramArgs with default settings
    */
-  private decorateDefaultParamOptions(paramArgs: ParamMetadataArgs) {
+  private decorateDefaultParamOptions(paramArgs: ParamMetadataArgs): ParamMetadataArgs {
     const options = this.options.defaults?.paramOptions;
-    if (!options) {
+    // Only fill in the default when the decorator did not set `required`
+    // explicitly. Return a copy rather than mutating the shared metadata args.
+    if (!options || paramArgs.required !== undefined) {
       return paramArgs;
     }
 
-    if (paramArgs.required === undefined) {
-      paramArgs.required = options.required ?? false;
-    }
-
-    return paramArgs;
+    return { ...paramArgs, required: options.required ?? false };
   }
 }

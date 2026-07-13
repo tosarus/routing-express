@@ -77,7 +77,7 @@ export class ParamMetadata {
     this.index = args.index;
     this.type = args.type;
     this.name = args.name ?? '';
-    this.required = args.required;
+    this.required = args.required ?? false;
     this.transform = args.transform;
 
     const ParamTypes = (Reflect as any).getMetadata('design:paramtypes', args.object, args.method);

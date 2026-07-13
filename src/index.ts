@@ -1,3 +1,6 @@
+// side-effect import: installs the Reflect.getMetadata polyfill that
+// ParamMetadata relies on, so consumers don't have to remember to import it.
+import 'reflect-metadata';
 import { CustomParameterDecorator } from './CustomParameterDecorator';
 import { ExpressDriver } from './ExpressDriver';
 import { RoutingControllersOptions } from './RoutingControllersOptions';

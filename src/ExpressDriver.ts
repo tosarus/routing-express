@@ -59,13 +59,25 @@ export class ExpressDriver {
       controller.actions.forEach((actionMetadata) => {
         const middlewares = this.prepareMiddlewares([...controller.middlewares, ...actionMetadata.middlewares]);
 
+        // Express error handlers (4-arity) only catch errors from handlers
+        // registered before them, so they must go *after* the route handler —
+        // otherwise ErrorMiddleware classes can never see action errors.
+        const beforeMiddlewares = middlewares.filter((mw) => mw.length !== 4) as RequestHandler[];
+        const errorMiddlewares = middlewares.filter((mw) => mw.length === 4) as ErrorRequestHandler[];
+
         const actionMiddlewares = this.prepareActionMiddlewares(actionMetadata);
 
         const routeHandler = (request: Request, response: Response, next: NextFunction) => {
           return this.executeAction(actionMetadata, { request, response, next });
         };
 
-        router[actionMetadata.type](actionMetadata.fullRoute!, ...middlewares, ...actionMiddlewares, routeHandler);
+        router[actionMetadata.type](
+          actionMetadata.fullRoute!,
+          ...beforeMiddlewares,
+          ...actionMiddlewares,
+          routeHandler,
+          ...errorMiddlewares
+        );
       });
 
       rootRouter.use(router);
@@ -78,11 +90,16 @@ export class ExpressDriver {
     const middlewares = [] as RequestHandler[];
 
     if (actionMetadata.isFileUsed) {
-      actionMetadata.params
-        .filter((param) => param.type === 'file')
-        .forEach((param) => {
-          middlewares.push(multer({ storage: multer.memoryStorage() }).single(param.name) as RequestHandler);
-        });
+      const fileParams = actionMetadata.params.filter((param) => param.type === 'file');
+      if (fileParams.length === 1) {
+        middlewares.push(multer({ storage: multer.memoryStorage() }).single(fileParams[0].name) as RequestHandler);
+      } else if (fileParams.length > 1) {
+        // A single multer parser must consume the multipart stream; pushing one
+        // .single() per param made the second parser fail ("Unexpected end of
+        // form"). .fields() parses every named file in one pass.
+        const fields = fileParams.map((param) => ({ name: param.name, maxCount: 1 }));
+        middlewares.push(multer({ storage: multer.memoryStorage() }).fields(fields) as RequestHandler);
+      }
     }
 
     return middlewares;
@@ -92,10 +109,8 @@ export class ExpressDriver {
    * Executes given controller action.
    */
   private executeAction(actionMetadata: ActionMetadata, action: Action) {
-    // compute all parameters
-    const paramsPromises = actionMetadata.params
-      .sort((param1, param2) => param1.index - param2.index)
-      .map((param) => this.parameterHandler.handle(action, param));
+    // compute all parameters (already sorted by index at build time)
+    const paramsPromises = actionMetadata.params.map((param) => this.parameterHandler.handle(action, param));
 
     // after all parameters are computed
     return Promise.all(paramsPromises)
@@ -142,8 +157,15 @@ export class ExpressDriver {
       case 'header':
         return request.headers[param.name.toLowerCase()];
 
-      case 'file':
+      case 'file': {
+        // .fields() populates request.files keyed by field name; return the
+        // file matching this param. .single() populates request.file.
+        const files = request.files;
+        if (files && !Array.isArray(files) && files[param.name]) {
+          return files[param.name][0];
+        }
         return request.file;
+      }
     }
   }
 
@@ -205,7 +227,9 @@ export class ExpressDriver {
     } else if (result instanceof Uint8Array) {
       // check if it's binary data (typed array)
       options.response.end(Buffer.from(result as any), 'binary');
-    } else if (result.pipe instanceof Function) {
+    } else if (typeof result.pipe === 'function') {
+      // duck-type streams with typeof (realm-safe) rather than `instanceof
+      // Function`, which fails for streams created in another context/realm.
       result.pipe(options.response);
     } else {
       // send regular result
@@ -221,34 +245,39 @@ export class ExpressDriver {
    * Handles result of failed executed controller action.
    */
   handleError(error: any, action: ActionMetadata | undefined, options: Action): any {
-    if (this.isDefaultErrorHandlingEnabled) {
-      if (this.developmentMode) {
-        console.log(error);
-      }
+    if (!this.isDefaultErrorHandlingEnabled) {
+      // let the app's Express error middleware handle it
+      options.next(error);
+      return;
+    }
 
-      const response = options.response;
+    if (this.developmentMode) {
+      console.log(error);
+    }
 
-      // set http code
-      // note that we can't use error instanceof HttpError properly anymore because of new typescript emit process
-      if (error.httpCode) {
-        response.status(error.httpCode);
-      } else {
-        response.status(500);
-      }
+    const response = options.response;
 
-      // apply http headers
-      if (action) {
-        Object.keys(action.headers).forEach((name) => {
-          response.header(name, action.headers[name]);
-        });
-      }
+    // set http code
+    // note that we can't use error instanceof HttpError properly anymore because of new typescript emit process
+    // guard the deref: `throw null` / `Promise.reject()` yields a nullish error here
+    if (error && error.httpCode) {
+      response.status(error.httpCode);
+    } else {
+      response.status(500);
+    }
 
-      // send error content
-      if (action && action.isJsonTyped) {
-        response.json(this.processJsonError(error));
-      } else {
-        response.send(this.processTextError(error));
-      }
+    // apply http headers
+    if (action) {
+      Object.keys(action.headers).forEach((name) => {
+        response.header(name, action.headers[name]);
+      });
+    }
+
+    // send error content
+    if (action && action.isJsonTyped) {
+      response.json(this.processJsonError(error));
+    } else {
+      response.send(this.processTextError(error));
     }
   }
 
@@ -261,7 +290,7 @@ export class ExpressDriver {
       return error;
     }
 
-    if (typeof error.toJSON === 'function') {
+    if (error && typeof error.toJSON === 'function') {
       return error.toJSON();
     }
 
@@ -318,9 +347,10 @@ export class ExpressDriver {
           try {
             const useResult = getFromContainer<Middleware>(metadata.middleware).use(request, response, next);
             if (isPromiseLike(useResult)) {
-              useResult.catch((error: Error) => {
+              // return the handled chain, otherwise express also sees the
+              // rejection and forwards the already-handled error to next()
+              return useResult.catch((error: Error) => {
                 this.handleError(error, undefined, { request, response, next });
-                return error;
               });
             }
 
