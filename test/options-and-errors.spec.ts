@@ -1,6 +1,5 @@
 import request from 'supertest';
 import {
-  Action,
   BadRequestError,
   Controller,
   ForbiddenError,

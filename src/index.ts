@@ -72,7 +72,8 @@ export function createParamDecorator(options: CustomParameterDecorator) {
       object: object,
       method: method,
       index: index,
-      required: options.required ?? false,
+      // left undefined when not set, so defaults.paramOptions.required applies
+      required: options.required,
       transform: options.value,
     });
   };

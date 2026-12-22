@@ -61,3 +61,72 @@ describe('route building', () => {
     });
   });
 });
+
+@Controller('bare')
+class BareController {
+  @Get('list')
+  list() {
+    return { route: 'list' };
+  }
+
+  @Get('.json')
+  json() {
+    return { route: 'json' };
+  }
+
+  @Get('/item{/:id}')
+  item(@Param('id') id: string) {
+    return { id };
+  }
+}
+
+describe('string routes without a leading slash', () => {
+  const app = createApp({ controllers: [BareController] });
+
+  it('reaches the action through both missing slashes', async () => {
+    expect((await request(app).get('/bare/list')).body).toEqual({ route: 'list' });
+  });
+
+  it('does not separate a suffix from the controller route', async () => {
+    expect((await request(app).get('/bare.json')).body).toEqual({ route: 'json' });
+  });
+
+  it.each([
+    ['users', 'x', '/users/x'],
+    ['/users', ':id', '/users/:id'],
+    ['/users/', '/x', '/users/x'],
+    ['/users/', ':id', '/users/:id'],
+    ['/', '/x', '/x'],
+    ['/users', '{/:id}', '/users{/:id}'],
+    ['/users', '', '/users'],
+    ['', 'x', '/x'],
+    ['', '*all', '*all'],
+    ['', '', ''],
+  ])('joins %j and %j into %j', (base, route, expected) => {
+    expect(ActionMetadata.appendBaseRoute(base, route)).toBe(expected);
+  });
+});
+
+describe('RegExp routes with special syntax', () => {
+  it('keeps an escaped trailing dollar', () => {
+    const combined = ActionMetadata.appendBaseRoute('/api', /\/cost\$/) as RegExp;
+    expect(combined.test('/api/cost$')).toBe(true);
+    expect(combined.test('/api/cost')).toBe(false);
+  });
+
+  it('applies the prefix to every alternative', () => {
+    const combined = ActionMetadata.appendBaseRoute('/api', /^\/a$|^\/b$/) as RegExp;
+    expect(['/api/a', '/api/b', '/b', '/x/b', '/api/ab'].map((path) => combined.test(path))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('does not split on | inside groups, classes or escapes', () => {
+    const combined = ActionMetadata.appendBaseRoute('/api', /\/(a|b)[|)]\|/) as RegExp;
+    expect(combined.source).toBe('^\\/api\\/(a|b)[|)]\\|\\/?$');
+  });
+});

@@ -7,6 +7,7 @@ import { MiddlewareMetadata } from '../metadata/MiddlewareMetadata';
 import { ParamMetadata } from '../metadata/ParamMetadata';
 import { ResponseHandlerMetadata } from '../metadata/ResponseHandleMetadata';
 import { ActionMetadataArgs } from '../metadata/args/ActionMetadataArgs';
+import { MiddlewareMetadataArgs } from '../metadata/args/MiddlewareMetadataArgs';
 import { ParamMetadataArgs } from '../metadata/args/ParamMetadataArgs';
 
 /**
@@ -93,12 +94,22 @@ export class MetadataBuilder {
   }
 
   /**
-   * Creates use metadatas for controllers.
+   * Creates use metadatas for controllers, including the ones inherited from base
+   * controllers. Base middlewares run first; one listed at both levels runs once.
    */
   private createControllerMiddlewares(controller: ControllerMetadata): MiddlewareMetadata[] {
-    return getMetadataArgsStorage()
+    const inherited: MiddlewareMetadataArgs[] = [];
+    let target = Object.getPrototypeOf(controller.target);
+    while (target) {
+      inherited.unshift(...getMetadataArgsStorage().filterMiddlewaresWithTargetAndMethod(target));
+      target = Object.getPrototypeOf(target);
+    }
+
+    const own = getMetadataArgsStorage()
       .filterMiddlewaresWithTargetAndMethod(controller.target)
-      .map((middlewareArgs) => new MiddlewareMetadata(middlewareArgs));
+      .filter((args) => !inherited.some((base) => base.middleware === args.middleware));
+
+    return [...inherited, ...own].map((middlewareArgs) => new MiddlewareMetadata(middlewareArgs));
   }
 
   /**

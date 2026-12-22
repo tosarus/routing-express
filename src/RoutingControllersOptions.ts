@@ -19,6 +19,23 @@ export interface RoutingControllersOptions {
   defaultErrorHandler?: boolean;
 
   /**
+   * Limits for @UploadedFile requests, passed to multer. Files are kept in memory
+   * and nothing is limited by default, so set at least `fileSize` on public endpoints.
+   */
+  uploadLimits?: {
+    /** Max size of each file, in bytes */
+    fileSize?: number;
+    /** Max number of files */
+    files?: number;
+    /** Max number of non-file fields */
+    fields?: number;
+    /** Max size of each non-file field value, in bytes */
+    fieldSize?: number;
+    /** Max number of parts (fields + files) */
+    parts?: number;
+  };
+
+  /**
    * Default settings
    */
   defaults?: {

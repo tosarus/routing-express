@@ -9,6 +9,39 @@ import { ActionMetadataArgs } from './args/ActionMetadataArgs';
 import { ActionType } from './types/ActionType';
 
 /**
+ * Splits a regexp source by its top-level '|'.
+ */
+function splitAlternatives(source: string): string[] {
+  const alternatives = [''];
+  let depth = 0;
+  let inClass = false;
+  // an escaped character is a single token, so it never counts as syntax
+  for (const token of source.match(/\\?[^]/g) ?? []) {
+    if (inClass) {
+      inClass = token !== ']';
+    } else if (token === '[') {
+      inClass = true;
+    } else if (token === '(') {
+      depth++;
+    } else if (token === ')') {
+      depth--;
+    } else if (token === '|' && depth === 0) {
+      alternatives.push('');
+      continue;
+    }
+    alternatives[alternatives.length - 1] += token;
+  }
+  return alternatives;
+}
+
+/**
+ * Removes the leading '^' and the trailing '$', but not an escaped '\$'.
+ */
+function stripAnchors(source: string): string {
+  return source.replace(/^\^/, '').replace(/^((?:\\[^]|[^\\])*)\$$/, '$1');
+}
+
+/**
  * Action metadata.
  */
 export class ActionMetadata {
@@ -63,6 +96,11 @@ export class ActionMetadata {
   isFileUsed: boolean;
 
   /**
+   * Indicates if errors of this action go to its error middlewares first.
+   */
+  isErrorMiddlewareUsed = false;
+
+  /**
    * Indicates if controller of this action is json-typed.
    */
   isJsonTyped?: boolean;
@@ -109,12 +147,22 @@ export class ActionMetadata {
   // -------------------------------------------------------------------------
 
   /**
-   * Appends base route to a given regexp route.
+   * Appends base route to a given string or regexp route.
    */
   static appendBaseRoute(baseRoute: string, route: RegExp | string) {
-    const prefix = `${baseRoute.length > 0 && baseRoute.indexOf('/') < 0 ? '/' : ''}${baseRoute}`;
+    // Routes starting with '*' or '{' (wildcard, optional group) match without a
+    // leading slash, so they are left as they are.
+    const withLeadingSlash = (path: string) => (path === '' || /^[/*{]/.test(path) ? path : `/${path}`);
+
+    let prefix = withLeadingSlash(baseRoute);
     if (typeof route === 'string') {
-      return `${prefix}${route}`;
+      if (prefix.endsWith('/') && route.startsWith('/')) {
+        prefix = prefix.slice(0, -1);
+      } else if (prefix !== '' && !prefix.endsWith('/') && /^[\w:]/.test(route)) {
+        // only names and params: '/users' + '.json' or '{/:id}' must stay joined
+        prefix += '/';
+      }
+      return withLeadingSlash(`${prefix}${route}`);
     }
 
     if (!baseRoute || baseRoute === '') {
@@ -123,9 +171,14 @@ export class ActionMetadata {
 
     // Use route.source (the pattern only) rather than route.toString(), whose
     // "/\/users/i".substr(1) form left the delimiter and flag characters in the
-    // path. Strip any surrounding anchors first so we don't double-anchor when
-    // we wrap the combined pattern; flags are re-applied via route.flags.
-    const source = route.source.replace(/^\^/, '').replace(/\$$/, '');
+    // path. Strip the anchors of every alternative first so we don't
+    // double-anchor when we wrap the combined pattern, and group alternatives so
+    // the prefix applies to all of them; flags are re-applied via route.flags.
+    const alternatives = splitAlternatives(route.source).map(stripAnchors);
+    const source = alternatives.length > 1 ? `(?:${alternatives.join('|')})` : alternatives[0];
+    if (prefix.endsWith('/') && alternatives.every((alternative) => alternative.startsWith('\\/'))) {
+      prefix = prefix.slice(0, -1);
+    }
     const fullPath = `^${prefix}${source}/?$`;
 
     return new RegExp(fullPath, route.flags);
@@ -186,13 +239,7 @@ export class ActionMetadata {
       return this.route;
     }
 
-    let path = '';
-    if (this.controllerMetadata.route) {
-      path += this.controllerMetadata.route;
-    }
-    if (this.route && typeof this.route === 'string') {
-      path += this.route;
-    }
+    const path = ActionMetadata.appendBaseRoute(this.controllerMetadata.route, this.route ?? '');
     // Express 5 / path-to-regexp v8 never matches the empty string (request
     // paths are always at least '/'), so an empty full route would be silently
     // unreachable. Fall back to '/'.

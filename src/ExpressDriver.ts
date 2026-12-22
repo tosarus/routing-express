@@ -7,6 +7,7 @@ import { Middleware } from './Middleware';
 import { RoutingControllersOptions } from './RoutingControllersOptions';
 import { ClassType, getFromContainer } from './container';
 import { HttpError } from './http-error/HttpError';
+import { InternalServerError } from './http-error/InternalServerError';
 import { NotFoundError } from './http-error/NotFoundError';
 import { ActionMetadata } from './metadata/ActionMetadata';
 import { MiddlewareMetadata } from './metadata/MiddlewareMetadata';
@@ -34,6 +35,12 @@ export class ExpressDriver {
 
   private metadataBuilder: MetadataBuilder;
   private parameterHandler: ActionParameterHandler;
+  private uploadLimits: RoutingControllersOptions['uploadLimits'];
+
+  /**
+   * Requests whose error was handed over to the route's error middlewares.
+   */
+  private forwardedRequests = new WeakSet<Request>();
 
   constructor(options: RoutingControllersOptions) {
     this.metadataBuilder = new MetadataBuilder(options);
@@ -41,6 +48,7 @@ export class ExpressDriver {
 
     this.developmentMode = options.development ?? process.env.NODE_ENV !== 'production';
     this.isDefaultErrorHandlingEnabled = options.defaultErrorHandler ?? true;
+    this.uploadLimits = options.uploadLimits;
   }
 
   // -------------------------------------------------------------------------
@@ -57,13 +65,28 @@ export class ExpressDriver {
       const router = Router();
 
       controller.actions.forEach((actionMetadata) => {
-        const middlewares = this.prepareMiddlewares([...controller.middlewares, ...actionMetadata.middlewares]);
+        const middlewares = this.prepareMiddlewares(
+          [...controller.middlewares, ...actionMetadata.middlewares],
+          actionMetadata
+        );
 
         // Express error handlers (4-arity) only catch errors from handlers
         // registered before them, so they must go *after* the route handler —
         // otherwise ErrorMiddleware classes can never see action errors.
         const beforeMiddlewares = middlewares.filter((mw) => mw.length !== 4) as RequestHandler[];
         const errorMiddlewares = middlewares.filter((mw) => mw.length === 4) as ErrorRequestHandler[];
+
+        if (errorMiddlewares.length > 0) {
+          actionMetadata.isErrorMiddlewareUsed = true;
+          // default handling for errors that the error middlewares passed on
+          errorMiddlewares.push((error: any, request: Request, response: Response, next: NextFunction) => {
+            if (this.isDefaultErrorHandlingEnabled && this.forwardedRequests.has(request) && !response.headersSent) {
+              this.sendError(error, actionMetadata, response);
+            } else {
+              next(error);
+            }
+          });
+        }
 
         const actionMiddlewares = this.prepareActionMiddlewares(actionMetadata);
 
@@ -91,18 +114,39 @@ export class ExpressDriver {
 
     if (actionMetadata.isFileUsed) {
       const fileParams = actionMetadata.params.filter((param) => param.type === 'file');
+      const upload = multer({ storage: multer.memoryStorage(), limits: this.uploadLimits });
       if (fileParams.length === 1) {
-        middlewares.push(multer({ storage: multer.memoryStorage() }).single(fileParams[0].name) as RequestHandler);
+        middlewares.push(this.handleUploadErrors(upload.single(fileParams[0].name) as RequestHandler, actionMetadata));
       } else if (fileParams.length > 1) {
         // A single multer parser must consume the multipart stream; pushing one
         // .single() per param made the second parser fail ("Unexpected end of
         // form"). .fields() parses every named file in one pass.
         const fields = fileParams.map((param) => ({ name: param.name, maxCount: 1 }));
-        middlewares.push(multer({ storage: multer.memoryStorage() }).fields(fields) as RequestHandler);
+        middlewares.push(this.handleUploadErrors(upload.fields(fields) as RequestHandler, actionMetadata));
       }
     }
 
     return middlewares;
+  }
+
+  /**
+   * Reports upload parsing errors as client errors instead of a generic 500.
+   */
+  private handleUploadErrors(upload: RequestHandler, actionMetadata: ActionMetadata): RequestHandler {
+    return (request, response, next) => {
+      upload(request, response, (error?: any) => {
+        if (!error) {
+          return next();
+        }
+
+        // files are kept in memory, so a failure here means a bad request.
+        // The original error is kept: app error handlers may check its `code`.
+        if (typeof error === 'object' && !error.httpCode) {
+          Object.defineProperty(error, 'httpCode', { value: error.code === 'LIMIT_FILE_SIZE' ? 413 : 400 });
+        }
+        this.handleError(error, actionMetadata, { request, response, next });
+      });
+    };
   }
 
   /**
@@ -230,7 +274,7 @@ export class ExpressDriver {
     } else if (typeof result.pipe === 'function') {
       // duck-type streams with typeof (realm-safe) rather than `instanceof
       // Function`, which fails for streams created in another context/realm.
-      result.pipe(options.response);
+      this.pipeStream(result, action, options);
     } else {
       // send regular result
       if (action.isJsonTyped) {
@@ -242,20 +286,49 @@ export class ExpressDriver {
   }
 
   /**
+   * Pipes a stream into the response.
+   */
+  private pipeStream(stream: any, action: ActionMetadata, options: Action): void {
+    // pipe() does not forward source errors, and a stream 'error' event without
+    // a listener crashes the process
+    if (typeof stream.on === 'function') {
+      stream.on('error', (error: any) => this.handleError(error, action, options));
+    }
+
+    // release the source (e.g. a file descriptor) when the client disconnects
+    options.response.on('close', () => {
+      if (typeof stream.destroy === 'function') {
+        stream.destroy();
+      }
+    });
+
+    stream.pipe(options.response);
+  }
+
+  /**
    * Handles result of failed executed controller action.
    */
   handleError(error: any, action: ActionMetadata | undefined, options: Action): any {
-    if (!this.isDefaultErrorHandlingEnabled) {
-      // let the app's Express error middleware handle it
-      options.next(error);
+    // Forward to Express when the app handles errors itself, when the route has
+    // error middlewares, or when it is too late to send an error response (then
+    // Express closes the connection).
+    if (!this.isDefaultErrorHandlingEnabled || action?.isErrorMiddlewareUsed || options.response.headersSent) {
+      this.forwardedRequests.add(options.request);
+      // next() with a nullish error means "no error" to Express
+      options.next(error ?? new InternalServerError('Unknown error'));
       return;
     }
 
+    this.sendError(error, action, options.response);
+  }
+
+  /**
+   * Sends the default error response.
+   */
+  private sendError(error: any, action: ActionMetadata | undefined, response: Response): void {
     if (this.developmentMode) {
       console.log(error);
     }
-
-    const response = options.response;
 
     // set http code
     // note that we can't use error instanceof HttpError properly anymore because of new typescript emit process
@@ -274,10 +347,21 @@ export class ExpressDriver {
     }
 
     // send error content
+    // error content often echoes user input, so it must never be served with the
+    // action's own content type or Express's default of text/html
     if (action && action.isJsonTyped) {
+      if (!/json/.test(String(response.getHeader('Content-Type')))) {
+        response.type('json');
+      }
       response.json(this.processJsonError(error));
     } else {
-      response.send(this.processTextError(error));
+      const content = this.processTextError(error);
+      if (typeof content === 'string') {
+        response.type('text/plain');
+      } else {
+        response.removeHeader('Content-Type');
+      }
+      response.send(content);
     }
   }
 
@@ -327,7 +411,8 @@ export class ExpressDriver {
 
     if (error instanceof Error) {
       if (this.developmentMode && error.stack) {
-        return error.stack;
+        // the stack is captured before HttpError subclasses set their message
+        return error.stack.includes(error.message) ? error.stack : `${error.name}: ${error.message}\n${error.stack}`;
       } else if (error.message) {
         return error.message;
       }
@@ -338,7 +423,7 @@ export class ExpressDriver {
   /**
    * Creates middlewares from the given "use"-s.
    */
-  private prepareMiddlewares(middlwares: MiddlewareMetadata[]) {
+  private prepareMiddlewares(middlwares: MiddlewareMetadata[], actionMetadata: ActionMetadata) {
     const middlewareFunctions = [] as (RequestHandler | ErrorRequestHandler)[];
     middlwares.forEach((metadata: MiddlewareMetadata) => {
       if (metadata.middleware.prototype && metadata.middleware.prototype.use) {
@@ -350,13 +435,13 @@ export class ExpressDriver {
               // return the handled chain, otherwise express also sees the
               // rejection and forwards the already-handled error to next()
               return useResult.catch((error: Error) => {
-                this.handleError(error, undefined, { request, response, next });
+                this.handleError(error, actionMetadata, { request, response, next });
               });
             }
 
             return useResult;
           } catch (error) {
-            this.handleError(error, undefined, { request, response, next });
+            this.handleError(error, actionMetadata, { request, response, next });
           }
         });
       } else if (metadata.middleware.prototype && metadata.middleware.prototype.error) {

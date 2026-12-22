@@ -96,3 +96,44 @@ describe('parameter validation', () => {
     });
   });
 });
+
+const Nothing = (required?: boolean) => createParamDecorator({ required, value: () => undefined });
+
+@Controller('/defaults')
+class DefaultRequiredController {
+  @Get('/unset')
+  unset(@Nothing() value: any) {
+    return { value };
+  }
+
+  @Get('/optional')
+  optional(@Nothing(false) value: any) {
+    return { value };
+  }
+
+  @Post('/number')
+  number(@Body() value: number) {
+    return { value };
+  }
+}
+
+describe('custom decorators and defaults.paramOptions.required', () => {
+  const app = createApp({
+    controllers: [DefaultRequiredController],
+    defaults: { paramOptions: { required: true } },
+  });
+
+  it('applies the default when required is not set', async () => {
+    expect((await request(app).get('/defaults/unset')).status).toBe(400);
+  });
+
+  it('respects an explicit required: false', async () => {
+    expect((await request(app).get('/defaults/optional')).status).toBe(200);
+  });
+
+  it('rejects an array sent for a number body with 400', async () => {
+    const res = await request(app).post('/defaults/number').send([1]);
+    expect(res.status).toBe(400);
+    expect(res.body.name).toBe('ParamNormalizationError');
+  });
+});

@@ -39,3 +39,37 @@ describe('controller inheritance (#2 / #3)', () => {
     expect(res.body.id).toBe('xyz');
   });
 });
+
+const calls: string[] = [];
+const track = (name: string) => (_req: any, _res: any, next: () => void) => {
+  calls.push(name);
+  next();
+};
+const shared = track('shared');
+
+@Controller('/guarded', [track('base'), shared])
+class GuardedController {
+  @Get('/x')
+  x() {
+    return { ok: true };
+  }
+}
+
+@Controller('/derived', [shared, track('own')])
+class DerivedController extends GuardedController {}
+
+describe('inherited controller middlewares', () => {
+  const app = createApp({ controllers: [DerivedController, GuardedController] });
+
+  beforeEach(() => calls.splice(0));
+
+  it('runs base middlewares first and shared ones once', async () => {
+    expect((await request(app).get('/derived/x')).status).toBe(200);
+    expect(calls).toEqual(['base', 'shared', 'own']);
+  });
+
+  it('does not add derived middlewares to the base controller', async () => {
+    await request(app).get('/guarded/x');
+    expect(calls).toEqual(['base', 'shared']);
+  });
+});

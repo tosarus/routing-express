@@ -101,6 +101,9 @@ export class ActionParameterHandler {
           return [value];
       }
     } else if (Array.isArray(value)) {
+      if (param.type === 'body' && ['number', 'boolean', 'date'].includes(param.targetName)) {
+        throw new ParamNormalizationError(value, param.name || 'body', param.targetName);
+      }
       return value.map((v) => this.normalizeStringValue(v, param.name, param.targetName));
     }
 

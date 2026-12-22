@@ -1,6 +1,6 @@
 {
   "name": "@tosarus/routing-express",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Routing library for express",
   "type": "commonjs",
   "main": "./lib/index.js",
@@ -19,6 +19,8 @@
     "build": "tsc",
     "prepare": "yarn build",
     "clean": "rimraf -rf lib/",
+    "lint": "eslint .",
+    "lock:public": "node scripts/lock-public.js",
     "test": "jest",
     "test:watch": "jest --watch"
   },
@@ -28,28 +30,28 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
-    "@types/multer": "^2.0.0",
-    "@types/node": "^24.10.2",
-    "@types/supertest": "^7.2.0",
-    "eslint": "^9.39.1",
-    "eslint-config-prettier": "^10.1.8",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^24.19.5",
+    "@types/supertest": "^7.2.1",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-import": "^2.32.0",
-    "eslint-plugin-prettier": "^5.5.4",
-    "globals": "^16.5.0",
-    "jest": "^30.4.2",
-    "multer": "^2.0.0",
-    "prettier": "^3.7.4",
-    "rimraf": "^6.1.2",
-    "supertest": "^7.2.2",
-    "ts-jest": "^29.4.11",
+    "eslint-plugin-prettier": "^5.5.7",
+    "globals": "^17.15.0",
+    "jest": "^30.5.2",
+    "multer": "^2.5.0",
+    "prettier": "^3.10.3",
+    "rimraf": "^6.1.5",
+    "supertest": "^7.3.2",
+    "ts-jest": "^29.4.15",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.49.0"
+    "typescript-eslint": "^8.76.0"
   },
   "dependencies": {
-    "express": "^5.2.1",
+    "express": "^5.3.0",
     "reflect-metadata": "^0.2.2"
   },
   "peerDependencies": {
-    "multer": "^2.0.0"
+    "multer": "^2.5.0"
   }
 }

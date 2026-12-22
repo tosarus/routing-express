@@ -12,7 +12,6 @@ class DefaultErrController {
 
   @Get('/nullish')
   nullish(): never {
-    // eslint-disable-next-line @typescript-eslint/only-throw-error
     throw null;
   }
 }
